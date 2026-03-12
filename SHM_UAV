@@ -1,0 +1,994 @@
+const ComponentFunction = function() {
+  // @section:imports @depends:[]
+  const React = require('react');
+  const { useState, useEffect, useContext, useMemo, useCallback } = React;
+  const { View, Text, StyleSheet, ScrollView, TouchableOpacity, Modal, Alert, Platform, StatusBar, ActivityIndicator, FlatList, Image } = require('react-native');
+  const { MaterialIcons } = require('@expo/vector-icons');
+  const { createBottomTabNavigator } = require('@react-navigation/bottom-tabs');
+  const { useSafeAreaInsets } = require('react-native-safe-area-context');
+  const { useQuery, useMutation } = require('platform-hooks');
+  const { useCamera } = require('platform-hooks');
+  // @end:imports
+
+  // @section:constants @depends:[]
+  var TAB_BAR_HEIGHT = Platform.OS === 'web' ? 56 : 49;
+  var SCROLL_EXTRA_PADDING = 16;
+  var WEB_TAB_BAR_PADDING = 90;
+  var FAB_SPACING = 16;
+  // @end:constants
+
+  // @section:theme @depends:[]
+  const storageStrategy = 'all-local';
+  const primaryColor = '#1E40AF';
+  const accentColor = '#3B82F6';
+  const backgroundColor = '#F8FAFC';
+  const cardColor = '#FFFFFF';
+  const textPrimary = '#1F2937';
+  const textSecondary = '#6B7280';
+  const designStyle = 'professional';
+  // @end:theme
+
+  // @section:navigation-setup @depends:[]
+  const Tab = createBottomTabNavigator();
+  // @end:navigation-setup
+
+  // @section:ThemeContext @depends:[theme]
+  const ThemeContext = React.createContext();
+  const ThemeProvider = function(props) {
+    const darkModeState = useState(false);
+    const darkMode = darkModeState[0];
+    const setDarkMode = darkModeState[1];
+    const lightTheme = useMemo(function() {
+      return {
+        colors: {
+          primary: primaryColor,
+          accent: accentColor,
+          background: backgroundColor,
+          card: cardColor,
+          textPrimary: textPrimary,
+          textSecondary: textSecondary,
+          border: '#E5E7EB',
+          success: '#10B981',
+          error: '#EF4444',
+          warning: '#F59E0B'
+        }
+      };
+    }, []);
+    const darkTheme = useMemo(function() {
+      return {
+        colors: {
+          primary: primaryColor,
+          accent: accentColor,
+          background: '#1F2937',
+          card: '#374151',
+          textPrimary: '#F9FAFB',
+          textSecondary: '#D1D5DB',
+          border: '#4B5563',
+          success: '#10B981',
+          error: '#EF4444',
+          warning: '#F59E0B'
+        }
+      };
+    }, []);
+    const theme = darkMode ? darkTheme : lightTheme;
+    const toggleDarkMode = useCallback(function() {
+      setDarkMode(function(prev) { return !prev; });
+    }, []);
+    const value = useMemo(function() {
+      return { theme: theme, darkMode: darkMode, toggleDarkMode: toggleDarkMode, designStyle: designStyle };
+    }, [theme, darkMode, toggleDarkMode]);
+    return React.createElement(ThemeContext.Provider, { value: value }, props.children);
+  };
+  const useTheme = function() { return useContext(ThemeContext); };
+  // @end:ThemeContext
+
+  // @section:HomeScreen-state @depends:[ThemeContext]
+  const useHomeScreenState = function() {
+    var themeContext = useTheme();
+    var theme = themeContext.theme;
+    var selectedMediaState = useState(null);
+    var selectedMedia = selectedMediaState[0];
+    var setSelectedMedia = selectedMediaState[1];
+    var uploadingState = useState(false);
+    var uploading = uploadingState[0];
+    var setUploading = uploadingState[1];
+    var analysisIdState = useState(null);
+    var analysisId = analysisIdState[0];
+    var setAnalysisId = analysisIdState[1];
+    return { 
+      theme: theme, 
+      selectedMedia: selectedMedia, 
+      setSelectedMedia: setSelectedMedia,
+      uploading: uploading,
+      setUploading: setUploading,
+      analysisId: analysisId,
+      setAnalysisId: setAnalysisId
+    };
+  };
+  // @end:HomeScreen-state
+
+  // @section:HomeScreen-handlers @depends:[HomeScreen-state]
+  var homeScreenHandlers = {
+    handleUpload: function(state, camera, navigateToResults) {
+      return function() {
+        Alert.alert(
+          'Select Media',
+          'Choose how to upload your construction site media',
+          [
+            { text: 'Cancel', style: 'cancel' },
+            { text: 'Take Photo', onPress: function() { homeScreenHandlers.takePhoto(state, camera, navigateToResults); } },
+            { text: 'Choose from Gallery', onPress: function() { homeScreenHandlers.pickMedia(state, camera, navigateToResults); } }
+          ]
+        );
+      };
+    },
+    takePhoto: function(state, camera, navigateToResults) {
+      camera.takePhoto({ quality: 0.8 }).then(function(result) {
+        if (result.error) {
+          Platform.OS === 'web' 
+            ? window.alert('Camera error: ' + result.error)
+            : Alert.alert('Camera Error', result.error);
+        } else if (!result.cancelled && result.uri) {
+          homeScreenHandlers.processMedia(state, result.uri, 'photo', navigateToResults);
+        }
+      });
+    },
+    pickMedia: function(state, camera, navigateToResults) {
+      camera.pickImage({ allowsEditing: true, mediaTypes: 'all' }).then(function(result) {
+        if (result.error) {
+          Platform.OS === 'web'
+            ? window.alert('Gallery error: ' + result.error)
+            : Alert.alert('Gallery Error', result.error);
+        } else if (!result.cancelled && result.uri) {
+          var mediaType = result.uri.toLowerCase().includes('.mp4') || result.uri.toLowerCase().includes('.mov') ? 'video' : 'photo';
+          homeScreenHandlers.processMedia(state, result.uri, mediaType, navigateToResults);
+        }
+      });
+    },
+    processMedia: function(state, uri, type, navigateToResults) {
+      state.setSelectedMedia({ uri: uri, type: type });
+      state.setUploading(true);
+      
+      // Simulate processing time
+      setTimeout(function() {
+        var analysisId = 'analysis_' + Date.now();
+        state.setAnalysisId(analysisId);
+        state.setUploading(false);
+        navigateToResults();
+      }, 2000);
+    }
+  };
+  // @end:HomeScreen-handlers
+
+  // @section:HomeScreen-UploadBox @depends:[styles]
+  var renderUploadBox = function(theme, selectedMedia, onPress) {
+    if (selectedMedia) {
+      if (selectedMedia.type === 'video') {
+        return React.createElement(View, {
+          style: [
+            styles.uploadBox,
+            { backgroundColor: theme.colors.card, borderColor: theme.colors.border }
+          ],
+          componentId: 'upload-box-with-video'
+        },
+          React.createElement(View, {
+            style: {
+              width: '100%',
+              height: 250,
+              borderRadius: 12,
+              backgroundColor: '#000',
+              alignItems: 'center',
+              justifyContent: 'center',
+              overflow: 'hidden'
+            },
+            componentId: 'video-preview-container'
+          },
+            React.createElement(MaterialIcons, { 
+              name: 'play-circle-filled', 
+              size: 64, 
+              color: '#FFFFFF' 
+            }),
+            React.createElement(Text, {
+              style: { color: '#FFFFFF', marginTop: 12, fontSize: 16 }
+            }, 'Video Selected')
+          ),
+          React.createElement(Text, {
+            style: [styles.uploadText, { color: theme.colors.textPrimary }]
+          }, 'Construction site video ready for analysis')
+        );
+      } else {
+        return React.createElement(View, {
+          style: [
+            styles.uploadBox,
+            { backgroundColor: theme.colors.card, borderColor: theme.colors.border }
+          ],
+          componentId: 'upload-box-with-photo'
+        },
+          React.createElement(Image, {
+            source: { uri: selectedMedia.uri },
+            style: {
+              width: '100%',
+              height: 250,
+              borderRadius: 12,
+              backgroundColor: '#E5E7EB'
+            },
+            resizeMode: 'cover',
+            componentId: 'selected-photo-preview'
+          }),
+          React.createElement(Text, {
+            style: [styles.uploadText, { color: theme.colors.textPrimary }]
+          }, 'Construction site photo ready for analysis')
+        );
+      }
+    }
+
+    return React.createElement(TouchableOpacity, {
+      style: [
+        styles.uploadBox,
+        { backgroundColor: theme.colors.card, borderColor: theme.colors.border }
+      ],
+      onPress: onPress,
+      componentId: 'upload-box-empty'
+    },
+      React.createElement(View, {
+        style: styles.uploadContent,
+        componentId: 'upload-content'
+      },
+        React.createElement(MaterialIcons, { 
+          name: 'cloud-upload', 
+          size: 64, 
+          color: theme.colors.textSecondary 
+        }),
+        React.createElement(Text, {
+          style: [styles.uploadTitle, { color: theme.colors.textPrimary }]
+        }, 'Upload Construction Site Media'),
+        React.createElement(Text, {
+          style: [styles.uploadSubtitle, { color: theme.colors.textSecondary }]
+        }, 'Select photos or videos from your UAV inspection for crack detection analysis'),
+        React.createElement(View, {
+          style: [styles.uploadButton, { backgroundColor: theme.colors.primary }],
+          componentId: 'upload-button-container'
+        },
+          React.createElement(MaterialIcons, { name: 'add-a-photo', size: 20, color: '#FFFFFF' }),
+          React.createElement(Text, {
+            style: styles.uploadButtonText
+          }, 'Upload Media')
+        )
+      )
+    );
+  };
+  // @end:HomeScreen-UploadBox
+
+  // @section:HomeScreen @depends:[HomeScreen-state,HomeScreen-handlers,HomeScreen-UploadBox,styles]
+  var HomeScreen = function() {
+    var state = useHomeScreenState();
+    var handlers = homeScreenHandlers;
+    var insets = useSafeAreaInsets();
+    var scrollBottomPadding = Platform.OS === 'web' ? WEB_TAB_BAR_PADDING : (TAB_BAR_HEIGHT + insets.bottom + SCROLL_EXTRA_PADDING);
+    var scrollTopPadding = insets.top;
+    var camera = useCamera();
+
+    // Mock navigation function - in real app would use navigation prop
+    var navigateToResults = function() {
+      // This would navigate to results screen in real implementation
+      Platform.OS === 'web' 
+        ? window.alert('Navigating to results...')
+        : Alert.alert('Success', 'Analysis complete! View results in the Results tab.');
+    };
+
+    if (state.uploading) {
+      return React.createElement(View, {
+        style: [styles.container, { backgroundColor: state.theme.colors.background }],
+        componentId: 'home-loading-screen'
+      },
+        React.createElement(View, {
+          style: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 20 },
+          componentId: 'loading-content'
+        },
+          React.createElement(ActivityIndicator, {
+            size: 'large',
+            color: state.theme.colors.primary,
+            style: { marginBottom: 20 },
+            componentId: 'loading-indicator'
+          }),
+          React.createElement(Text, {
+            style: [styles.loadingTitle, { color: state.theme.colors.textPrimary }]
+          }, 'Analyzing Construction Site'),
+          React.createElement(Text, {
+            style: [styles.loadingSubtitle, { color: state.theme.colors.textSecondary }]
+          }, 'UAV footage is being processed for crack detection...')
+        )
+      );
+    }
+
+    return React.createElement(ScrollView, {
+      style: [styles.container, { backgroundColor: state.theme.colors.background }],
+      contentContainerStyle: { paddingTop: scrollTopPadding, paddingBottom: scrollBottomPadding },
+      componentId: 'home-scroll-view'
+    },
+      React.createElement(View, {
+        style: styles.header,
+        componentId: 'home-header'
+      },
+        React.createElement(Text, {
+          style: [styles.title, { color: state.theme.colors.textPrimary }]
+        }, 'StructureScope'),
+        React.createElement(Text, {
+          style: [styles.subtitle, { color: state.theme.colors.textSecondary }]
+        }, 'Structural Health Monitoring using UAV')
+      ),
+      React.createElement(View, {
+        style: styles.content,
+        componentId: 'home-content'
+      },
+        renderUploadBox(
+          state.theme,
+          state.selectedMedia,
+          handlers.handleUpload(state, camera, navigateToResults)
+        ),
+        state.selectedMedia ? React.createElement(TouchableOpacity, {
+          style: [styles.analyzeButton, { backgroundColor: state.theme.colors.primary }],
+          onPress: function() { 
+            handlers.processMedia(state, state.selectedMedia.uri, state.selectedMedia.type, navigateToResults);
+          },
+          componentId: 'analyze-button'
+        },
+          React.createElement(MaterialIcons, { name: 'analytics', size: 24, color: '#FFFFFF' }),
+          React.createElement(Text, {
+            style: styles.analyzeButtonText
+          }, 'Start Crack Analysis')
+        ) : null
+      )
+    );
+  };
+  // @end:HomeScreen
+
+  // @section:ResultsScreen-state @depends:[ThemeContext]
+  const useResultsScreenState = function() {
+    var themeContext = useTheme();
+    var theme = themeContext.theme;
+    var { data: analyses, loading, refetch } = useQuery('analyses');
+    var selectedAnalysisState = useState(null);
+    var selectedAnalysis = selectedAnalysisState[0];
+    var setSelectedAnalysis = selectedAnalysisState[1];
+
+    useEffect(function() {
+      if (analyses && analyses.length > 0 && !selectedAnalysis) {
+        setSelectedAnalysis(analyses[0]);
+      }
+    }, [analyses]);
+
+    return {
+      theme: theme,
+      analyses: analyses || [],
+      loading: loading,
+      selectedAnalysis: selectedAnalysis,
+      setSelectedAnalysis: setSelectedAnalysis,
+      refetch: refetch
+    };
+  };
+  // @end:ResultsScreen-state
+
+  // @section:ResultsScreen-MockData @depends:[]
+  var generateMockAnalysisData = function() {
+    return {
+      id: 'analysis_' + Date.now(),
+      mediaUri: 'IMAGE:construction-site-building-inspection',
+      mediaType: 'photo',
+      crackCount: 7,
+      analysisDate: new Date().toLocaleDateString(),
+      severity: 'Medium',
+      inspectionReport: {
+        summary: 'Analysis detected 7 structural cracks in the building facade. Most cracks are hairline fractures concentrated in the upper floors.',
+        recommendations: [
+          'Schedule detailed inspection of upper floor structural elements',
+          'Monitor crack progression with regular UAV surveys',
+          'Consider preventive maintenance for identified crack locations',
+          'Evaluate structural load distribution in affected areas'
+        ],
+        confidenceScore: 94
+      },
+      crackDetails: [
+        { location: 'North Wall - Upper', severity: 'Low', length: '0.8m', width: '2mm' },
+        { location: 'East Wall - Middle', severity: 'Medium', length: '1.2m', width: '4mm' },
+        { location: 'South Wall - Upper', severity: 'Low', length: '0.5m', width: '1mm' },
+        { location: 'West Wall - Lower', severity: 'High', length: '2.1m', width: '8mm' },
+        { location: 'North Wall - Middle', severity: 'Medium', length: '1.0m', width: '3mm' }
+      ]
+    };
+  };
+  // @end:ResultsScreen-MockData
+
+  // @section:ResultsScreen-Components @depends:[styles]
+  var renderAnalysisOverview = function(analysis, theme) {
+    return React.createElement(View, {
+      style: [styles.analysisCard, { backgroundColor: theme.colors.card, borderColor: theme.colors.border }],
+      componentId: 'analysis-overview'
+    },
+      React.createElement(Text, {
+        style: [styles.cardTitle, { color: theme.colors.textPrimary }]
+      }, 'Analysis Overview'),
+      React.createElement(View, {
+        style: styles.statsRow,
+        componentId: 'stats-row'
+      },
+        React.createElement(View, {
+          style: styles.statItem,
+          componentId: 'stat-cracks'
+        },
+          React.createElement(Text, {
+            style: [styles.statNumber, { color: theme.colors.error }]
+          }, String(analysis.crackCount)),
+          React.createElement(Text, {
+            style: [styles.statLabel, { color: theme.colors.textSecondary }]
+          }, 'Cracks Detected')
+        ),
+        React.createElement(View, {
+          style: styles.statItem,
+          componentId: 'stat-confidence'
+        },
+          React.createElement(Text, {
+            style: [styles.statNumber, { color: theme.colors.success }]
+          }, analysis.inspectionReport.confidenceScore + '%'),
+          React.createElement(Text, {
+            style: [styles.statLabel, { color: theme.colors.textSecondary }]
+          }, 'Confidence')
+        ),
+        React.createElement(View, {
+          style: styles.statItem,
+          componentId: 'stat-severity'
+        },
+          React.createElement(Text, {
+            style: [styles.statNumber, { color: analysis.severity === 'High' ? theme.colors.error : analysis.severity === 'Medium' ? theme.colors.warning : theme.colors.success }]
+          }, analysis.severity),
+          React.createElement(Text, {
+            style: [styles.statLabel, { color: theme.colors.textSecondary }]
+          }, 'Overall Severity')
+        )
+      )
+    );
+  };
+
+  var renderInspectionReport = function(report, theme) {
+    return React.createElement(View, {
+      style: [styles.analysisCard, { backgroundColor: theme.colors.card, borderColor: theme.colors.border }],
+      componentId: 'inspection-report'
+    },
+      React.createElement(Text, {
+        style: [styles.cardTitle, { color: theme.colors.textPrimary }]
+      }, 'Crack Inspection Report'),
+      React.createElement(Text, {
+        style: [styles.reportSummary, { color: theme.colors.textPrimary }]
+      }, report.summary),
+      React.createElement(Text, {
+        style: [styles.recommendationsTitle, { color: theme.colors.textPrimary }]
+      }, 'Recommendations:'),
+      React.createElement(View, {
+        style: { marginTop: 8 },
+        componentId: 'recommendations-list'
+      },
+        report.recommendations.map(function(rec, index) {
+          return React.createElement(View, {
+            key: String(index),
+            style: styles.recommendationItem,
+            componentId: 'recommendation-' + index
+          },
+            React.createElement(MaterialIcons, { name: 'fiber-manual-record', size: 6, color: theme.colors.textSecondary }),
+            React.createElement(Text, {
+              style: [styles.recommendationText, { color: theme.colors.textSecondary }]
+            }, rec)
+          );
+        })
+      )
+    );
+  };
+
+  var renderCrackDetails = function(cracks, theme) {
+    return React.createElement(View, {
+      style: [styles.analysisCard, { backgroundColor: theme.colors.card, borderColor: theme.colors.border }],
+      componentId: 'crack-details'
+    },
+      React.createElement(Text, {
+        style: [styles.cardTitle, { color: theme.colors.textPrimary }]
+      }, 'Detected Cracks Details'),
+      React.createElement(View, {
+        style: { marginTop: 12 },
+        componentId: 'crack-details-list'
+      },
+        cracks.slice(0, 5).map(function(crack, index) {
+          var severityColor = crack.severity === 'High' ? theme.colors.error : 
+                            crack.severity === 'Medium' ? theme.colors.warning : theme.colors.success;
+          return React.createElement(View, {
+            key: String(index),
+            style: [styles.crackItem, { borderLeftColor: severityColor }],
+            componentId: 'crack-item-' + index
+          },
+            React.createElement(View, {
+              style: styles.crackHeader,
+              componentId: 'crack-header-' + index
+            },
+              React.createElement(Text, {
+                style: [styles.crackLocation, { color: theme.colors.textPrimary }]
+              }, crack.location),
+              React.createElement(View, {
+                style: [styles.severityBadge, { backgroundColor: severityColor }],
+                componentId: 'severity-badge-' + index
+              },
+                React.createElement(Text, { style: styles.severityText }, crack.severity)
+              )
+            ),
+            React.createElement(Text, {
+              style: [styles.crackSpecs, { color: theme.colors.textSecondary }]
+            }, 'Length: ' + crack.length + ' • Width: ' + crack.width)
+          );
+        })
+      )
+    );
+  };
+
+  var renderStatisticalGraphs = function(theme) {
+    return React.createElement(View, {
+      style: [styles.analysisCard, { backgroundColor: theme.colors.card, borderColor: theme.colors.border }],
+      componentId: 'statistical-graphs'
+    },
+      React.createElement(Text, {
+        style: [styles.cardTitle, { color: theme.colors.textPrimary }]
+      }, 'Statistical Analysis'),
+      React.createElement(View, {
+        style: {
+          height: 200,
+          backgroundColor: '#F3F4F6',
+          borderRadius: 8,
+          alignItems: 'center',
+          justifyContent: 'center',
+          marginTop: 12
+        },
+        componentId: 'mock-graph-container'
+      },
+        React.createElement(MaterialIcons, { name: 'bar-chart', size: 64, color: theme.colors.textSecondary }),
+        React.createElement(Text, {
+          style: { color: theme.colors.textSecondary, marginTop: 12, textAlign: 'center' }
+        }, 'Crack Distribution Analysis\nSeverity Trends • Location Mapping')
+      )
+    );
+  };
+  // @end:ResultsScreen-Components
+
+  // @section:ResultsScreen @depends:[ResultsScreen-state,ResultsScreen-MockData,ResultsScreen-Components,styles]
+  var ResultsScreen = function() {
+    var state = useResultsScreenState();
+    var insets = useSafeAreaInsets();
+    var scrollBottomPadding = Platform.OS === 'web' ? WEB_TAB_BAR_PADDING : (TAB_BAR_HEIGHT + insets.bottom + SCROLL_EXTRA_PADDING);
+    var scrollTopPadding = insets.top;
+
+    // Use mock data for demonstration
+    var analysis = generateMockAnalysisData();
+
+    if (state.loading) {
+      return React.createElement(View, {
+        style: [styles.container, { backgroundColor: state.theme.colors.background, alignItems: 'center', justifyContent: 'center' }],
+        componentId: 'results-loading'
+      },
+        React.createElement(ActivityIndicator, {
+          size: 'large',
+          color: state.theme.colors.primary,
+          style: { flex: 1 },
+          componentId: 'loading'
+        })
+      );
+    }
+
+    return React.createElement(ScrollView, {
+      style: [styles.container, { backgroundColor: state.theme.colors.background }],
+      contentContainerStyle: { paddingTop: scrollTopPadding, paddingBottom: scrollBottomPadding },
+      componentId: 'results-scroll-view'
+    },
+      React.createElement(View, {
+        style: styles.header,
+        componentId: 'results-header'
+      },
+        React.createElement(Text, {
+          style: [styles.title, { color: state.theme.colors.textPrimary }]
+        }, 'Analysis Results'),
+        React.createElement(Text, {
+          style: [styles.subtitle, { color: state.theme.colors.textSecondary }]
+        }, 'UAV Structural Health Monitoring Report')
+      ),
+      React.createElement(View, {
+        style: styles.content,
+        componentId: 'results-content'
+      },
+        React.createElement(View, {
+          style: [styles.mediaPreview, { backgroundColor: state.theme.colors.card, borderColor: state.theme.colors.border }],
+          componentId: 'media-preview'
+        },
+          React.createElement(Text, {
+            style: [styles.mediaTitle, { color: state.theme.colors.textPrimary }]
+          }, 'Analyzed Media'),
+          React.createElement(Image, {
+            source: { uri: analysis.mediaUri },
+            style: {
+              width: '100%',
+              height: 200,
+              borderRadius: 12,
+              marginTop: 12,
+              backgroundColor: '#E5E7EB'
+            },
+            resizeMode: 'cover',
+            componentId: 'analyzed-media-preview'
+          }),
+          React.createElement(Text, {
+            style: [styles.mediaDate, { color: state.theme.colors.textSecondary }]
+          }, 'Analyzed on ' + analysis.analysisDate)
+        ),
+        renderAnalysisOverview(analysis, state.theme),
+        renderInspectionReport(analysis.inspectionReport, state.theme),
+        renderCrackDetails(analysis.crackDetails, state.theme),
+        renderStatisticalGraphs(state.theme)
+      )
+    );
+  };
+  // @end:ResultsScreen
+
+  // @section:HistoryScreen @depends:[ThemeContext,styles]
+  var HistoryScreen = function() {
+    var themeContext = useTheme();
+    var theme = themeContext.theme;
+    var insets = useSafeAreaInsets();
+    var scrollBottomPadding = Platform.OS === 'web' ? WEB_TAB_BAR_PADDING : (TAB_BAR_HEIGHT + insets.bottom + SCROLL_EXTRA_PADDING);
+    var scrollTopPadding = insets.top;
+
+    // Mock history data
+    var historyData = [
+      { id: '1', date: '2024-01-15', mediaType: 'photo', crackCount: 7, severity: 'Medium' },
+      { id: '2', date: '2024-01-12', mediaType: 'video', crackCount: 3, severity: 'Low' },
+      { id: '3', date: '2024-01-08', mediaType: 'photo', crackCount: 12, severity: 'High' },
+      { id: '4', date: '2024-01-05', mediaType: 'photo', crackCount: 5, severity: 'Medium' }
+    ];
+
+    var renderHistoryItem = function(item) {
+      var severityColor = item.severity === 'High' ? theme.colors.error : 
+                         item.severity === 'Medium' ? theme.colors.warning : theme.colors.success;
+      var mediaIcon = item.mediaType === 'video' ? 'videocam' : 'photo-camera';
+
+      return React.createElement(View, {
+        key: item.id,
+        style: [styles.historyItem, { backgroundColor: theme.colors.card, borderColor: theme.colors.border }],
+        componentId: 'history-item-' + item.id
+      },
+        React.createElement(View, {
+          style: styles.historyHeader,
+          componentId: 'history-header-' + item.id
+        },
+          React.createElement(MaterialIcons, { name: mediaIcon, size: 24, color: theme.colors.primary }),
+          React.createElement(View, {
+            style: { flex: 1, marginLeft: 12 },
+            componentId: 'history-info-' + item.id
+          },
+            React.createElement(Text, {
+              style: [styles.historyDate, { color: theme.colors.textPrimary }]
+            }, item.date),
+            React.createElement(Text, {
+              style: [styles.historyType, { color: theme.colors.textSecondary }]
+            }, item.mediaType.charAt(0).toUpperCase() + item.mediaType.slice(1) + ' Analysis')
+          ),
+          React.createElement(View, {
+            style: [styles.severityBadge, { backgroundColor: severityColor }],
+            componentId: 'history-severity-' + item.id
+          },
+            React.createElement(Text, { style: styles.severityText }, item.severity)
+          )
+        ),
+        React.createElement(Text, {
+          style: [styles.historyCracks, { color: theme.colors.textSecondary }]
+        }, item.crackCount + ' cracks detected')
+      );
+    };
+
+    return React.createElement(ScrollView, {
+      style: [styles.container, { backgroundColor: theme.colors.background }],
+      contentContainerStyle: { paddingTop: scrollTopPadding, paddingBottom: scrollBottomPadding },
+      componentId: 'history-scroll-view'
+    },
+      React.createElement(View, {
+        style: styles.header,
+        componentId: 'history-header'
+      },
+        React.createElement(Text, {
+          style: [styles.title, { color: theme.colors.textPrimary }]
+        }, 'Analysis History'),
+        React.createElement(Text, {
+          style: [styles.subtitle, { color: theme.colors.textSecondary }]
+        }, 'Previous UAV inspections and crack detection reports')
+      ),
+      React.createElement(View, {
+        style: styles.content,
+        componentId: 'history-content'
+      },
+        historyData.map(renderHistoryItem)
+      )
+    );
+  };
+  // @end:HistoryScreen
+
+  // @section:TabNavigator @depends:[HomeScreen,ResultsScreen,HistoryScreen,navigation-setup]
+  const TabNavigator = function() {
+    const insets = useSafeAreaInsets();
+    const themeContext = useTheme();
+    const theme = themeContext.theme;
+
+    return React.createElement(Tab.Navigator, {
+      screenOptions: function(props) {
+        const route = props.route;
+        return {
+          headerShown: false,
+          tabBarIcon: function(iconProps) {
+            const focused = iconProps.focused;
+            const color = iconProps.color;
+            var iconName;
+            if (route.name === 'Home') {
+              iconName = 'cloud-upload';
+            } else if (route.name === 'Results') {
+              iconName = 'analytics';
+            } else if (route.name === 'History') {
+              iconName = 'history';
+            }
+            return React.createElement(MaterialIcons, { name: iconName, size: 24, color: color });
+          },
+          tabBarActiveTintColor: theme.colors.primary,
+          tabBarInactiveTintColor: theme.colors.textSecondary,
+          tabBarStyle: {
+            position: 'absolute',
+            bottom: 0,
+            height: TAB_BAR_HEIGHT + insets.bottom,
+            backgroundColor: theme.colors.card,
+            borderTopWidth: 0,
+            elevation: 8,
+            shadowColor: '#000',
+            shadowOffset: { width: 0, height: -4 },
+            shadowOpacity: 0.1,
+            shadowRadius: 12
+          },
+          tabBarItemStyle: { padding: 0 }
+        };
+      }
+    },
+      React.createElement(Tab.Screen, {
+        name: 'Home',
+        component: HomeScreen,
+        options: { tabBarLabel: 'Upload' }
+      }),
+      React.createElement(Tab.Screen, {
+        name: 'Results',
+        component: ResultsScreen,
+        options: { tabBarLabel: 'Results' }
+      }),
+      React.createElement(Tab.Screen, {
+        name: 'History',
+        component: HistoryScreen,
+        options: { tabBarLabel: 'History' }
+      })
+    );
+  };
+  // @end:TabNavigator
+
+  // @section:styles @depends:[theme]
+  const styles = StyleSheet.create({
+    container: {
+      flex: 1
+    },
+    header: {
+      padding: 20,
+      paddingBottom: 16,
+      alignItems: 'center'
+    },
+    title: {
+      fontSize: 28,
+      fontWeight: 'bold',
+      marginBottom: 4
+    },
+    subtitle: {
+      fontSize: 16,
+      textAlign: 'center'
+    },
+    content: {
+      padding: 20,
+      paddingTop: 0
+    },
+    uploadBox: {
+      borderWidth: 2,
+      borderRadius: 16,
+      borderStyle: 'dashed',
+      padding: 24,
+      alignItems: 'center',
+      marginBottom: 20
+    },
+    uploadContent: {
+      alignItems: 'center'
+    },
+    uploadTitle: {
+      fontSize: 20,
+      fontWeight: '600',
+      marginTop: 16,
+      marginBottom: 8,
+      textAlign: 'center'
+    },
+    uploadSubtitle: {
+      fontSize: 14,
+      textAlign: 'center',
+      lineHeight: 20,
+      marginBottom: 20
+    },
+    uploadButton: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingHorizontal: 20,
+      paddingVertical: 12,
+      borderRadius: 10,
+      gap: 8
+    },
+    uploadButtonText: {
+      color: '#FFFFFF',
+      fontSize: 16,
+      fontWeight: '600'
+    },
+    uploadText: {
+      fontSize: 16,
+      marginTop: 16,
+      textAlign: 'center',
+      fontWeight: '500'
+    },
+    analyzeButton: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      padding: 16,
+      borderRadius: 12,
+      gap: 8
+    },
+    analyzeButtonText: {
+      color: '#FFFFFF',
+      fontSize: 18,
+      fontWeight: 'bold'
+    },
+    loadingTitle: {
+      fontSize: 20,
+      fontWeight: 'bold',
+      marginBottom: 8,
+      textAlign: 'center'
+    },
+    loadingSubtitle: {
+      fontSize: 16,
+      textAlign: 'center',
+      lineHeight: 22
+    },
+    mediaPreview: {
+      borderWidth: 1,
+      borderRadius: 16,
+      padding: 16,
+      marginBottom: 20
+    },
+    mediaTitle: {
+      fontSize: 18,
+      fontWeight: '600'
+    },
+    mediaDate: {
+      fontSize: 14,
+      marginTop: 8
+    },
+    analysisCard: {
+      borderWidth: 1,
+      borderRadius: 16,
+      padding: 20,
+      marginBottom: 20
+    },
+    cardTitle: {
+      fontSize: 18,
+      fontWeight: 'bold',
+      marginBottom: 16
+    },
+    statsRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-around'
+    },
+    statItem: {
+      alignItems: 'center'
+    },
+    statNumber: {
+      fontSize: 24,
+      fontWeight: 'bold',
+      marginBottom: 4
+    },
+    statLabel: {
+      fontSize: 14,
+      textAlign: 'center'
+    },
+    reportSummary: {
+      fontSize: 16,
+      lineHeight: 24,
+      marginBottom: 16
+    },
+    recommendationsTitle: {
+      fontSize: 16,
+      fontWeight: '600',
+      marginBottom: 8
+    },
+    recommendationItem: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      marginBottom: 8,
+      paddingLeft: 4
+    },
+    recommendationText: {
+      flex: 1,
+      fontSize: 14,
+      lineHeight: 20,
+      marginLeft: 12
+    },
+    crackItem: {
+      borderLeftWidth: 4,
+      paddingLeft: 16,
+      paddingVertical: 12,
+      marginBottom: 12,
+      backgroundColor: '#F9FAFB',
+      borderRadius: 8
+    },
+    crackHeader: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      marginBottom: 4
+    },
+    crackLocation: {
+      fontSize: 16,
+      fontWeight: '600',
+      flex: 1
+    },
+    severityBadge: {
+      paddingHorizontal: 8,
+      paddingVertical: 4,
+      borderRadius: 6
+    },
+    severityText: {
+      color: '#FFFFFF',
+      fontSize: 12,
+      fontWeight: 'bold'
+    },
+    crackSpecs: {
+      fontSize: 14
+    },
+    historyItem: {
+      borderWidth: 1,
+      borderRadius: 12,
+      padding: 16,
+      marginBottom: 12
+    },
+    historyHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      marginBottom: 8
+    },
+    historyDate: {
+      fontSize: 16,
+      fontWeight: '600'
+    },
+    historyType: {
+      fontSize: 14,
+      marginTop: 2
+    },
+    historyCracks: {
+      fontSize: 14
+    }
+  });
+  // @end:styles
+
+  // @section:return @depends:[ThemeProvider,TabNavigator]
+  return React.createElement(ThemeProvider, null,
+    React.createElement(View, { style: { flex: 1, width: '100%', height: '100%' } },
+      React.createElement(StatusBar, { barStyle: 'dark-content' }),
+      React.createElement(TabNavigator)
+    )
+  );
+  // @end:return
+};
+return ComponentFunction;
